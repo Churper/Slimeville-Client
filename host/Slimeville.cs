@@ -95,8 +95,7 @@ namespace Slimeville {
         else WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
       });
       CaptionButton(2,"\uE8BB","Close",Close);
-      // Paint the persistent title before WebView2 starts. The game owns only
-      // its two actions in the gap next to the native window buttons.
+      // Leave room beside the native caption for the game's three actions.
       title.AccessibleName = Text;
       title.BackColor = Slate;
       title.Font = new Font("Segoe UI",9.75f);
@@ -156,7 +155,7 @@ namespace Slimeville {
       main.Place(edge,w,h);
       alt?.Place(edge,w,h);
       caption.SetBounds(w-edge-Px(ButtonWidth*3),edge,Px(ButtonWidth*3),Px(BarHeight));
-      title.SetBounds(edge,edge,Math.Max(0,caption.Left-edge-Px(68)),caption.Height);
+      title.SetBounds(edge,edge,Math.Max(0,caption.Left-edge-Px(104)),caption.Height);
       for(int i=0;i<3;i++)
         caption.Controls[i].SetBounds(Px(i*ButtonWidth),0,Px((i+1)*ButtonWidth)-Px(i*ButtonWidth),caption.Height);
       bool restore = fullscreen || WindowState==FormWindowState.Maximized;
@@ -168,6 +167,13 @@ namespace Slimeville {
       mainTab.SetBounds(x,0,Px(66),bar);
       altTab.SetBounds(mainTab.Right+Px(2),0,Px(44),bar);
       closeAlt.SetBounds(altTab.Right,0,Px(27),bar);
+    }
+
+    // Compose only this window's own controls above the active WebView image.
+    void DrawChrome(Bitmap frame) {
+      foreach(Control part in new Control[]{title,caption})
+        if(part.Visible && part.Width>0 && part.Height>0)
+          part.DrawToBitmap(frame,new Rectangle(part.Left-title.Left,part.Top-title.Top,part.Width,part.Height));
     }
 
     protected override void WndProc(ref Message m) {
@@ -254,6 +260,41 @@ namespace Slimeville {
       StyleTabs();
       main.Focus();
     }
+
+#if NATIVE_UPDATES
+    bool prompting;
+    void RequestRestart(Session source) {
+      if(prompting || closingAll || IsDisposed || active!=source || source.Closing ||
+        global::Slimeville.Update.NativeUpdate.Available<=0)return;
+      prompting=true;
+      try {
+        using(var dialog=new Form {
+          Text="Restart to update?",Icon=Icon,StartPosition=FormStartPosition.CenterParent,
+          FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,
+          ShowInTaskbar=false,BackColor=Slate,ForeColor=Color.White,Font=title.Font,
+          AutoScaleMode=AutoScaleMode.None,ClientSize=new Size(Px(390),Px(140))
+        }) {
+          var explanation=new Label {
+            Text=alt==null?"Slimeville will close and reopen with the new update.":
+              "Both Main and Alt will close for the update. Only Main will reopen automatically.",
+            Bounds=new Rectangle(Px(20),Px(17),Px(350),Px(62))
+          };
+          var later=new Button { Text="Later",DialogResult=DialogResult.Cancel,
+            Bounds=new Rectangle(Px(146),Px(87),Px(92),Px(34)),FlatStyle=FlatStyle.Flat };
+          var now=new Button { Text="Restart now",DialogResult=DialogResult.OK,
+            Bounds=new Rectangle(Px(248),Px(87),Px(122),Px(34)),FlatStyle=FlatStyle.Flat,
+            BackColor=Color.FromArgb(137,211,161),ForeColor=Slate };
+          dialog.Controls.AddRange(new Control[]{explanation,later,now});
+          dialog.CancelButton=later;
+          dialog.ActiveControl=later;
+          if(dialog.ShowDialog(this)!=DialogResult.OK || closingAll || IsDisposed)return;
+        }
+        if(global::Slimeville.Update.NativeUpdate.ConfirmRestart())Close(); // normal two-tab close handshake
+        else MessageBox.Show(this,"The update could not be verified. You can keep playing.",
+          "Slimeville",MessageBoxButtons.OK,MessageBoxIcon.Information);
+      } finally {prompting=false;}
+    }
+#endif
 
     async void FinishGame(object sender,FormClosingEventArgs e) {
       if(allowClose || e.CloseReason!=CloseReason.UserClosing)return;
@@ -517,8 +558,16 @@ namespace Slimeville {
           }
           markerId=await web.AddScriptToExecuteOnDocumentCreatedAsync(StartupScript(owner.altEnabled));
           if(IsDisposed || closing!=null)return;
-          if(isMain)Photos.Install(view,web,AltChoice);
-          else Photos.Install(view,web);
+          Action restart=null;
+#if NATIVE_UPDATES
+          restart=()=>owner.RequestRestart(this);
+#endif
+          Func<bool?,Task<bool>> choice=null;
+          if(isMain)choice=AltChoice;
+          Photos.Install(view,web,choice,restart,drawChrome:frame=>{
+            if(IsDisposed || owner.active!=this || closing!=null)throw new InvalidOperationException();
+            owner.DrawChrome(frame);
+          });
           if(!IsDisposed)web.Navigate(Entry);
         } catch (Exception) {
           Problem("Slimeville needs Microsoft Edge WebView2. Close the preview and check the runtime.",false);

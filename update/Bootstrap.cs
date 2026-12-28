@@ -76,7 +76,7 @@ namespace Slimeville.Update {
       }
     }
 
-    static bool retrying;
+    static bool retrying,restart;
     static int Candidate() {
       if(Channel.Build>highest) {
         // Also support upgrading manually with a newer, signed installer.
@@ -113,7 +113,8 @@ namespace Slimeville.Update {
 
     static int Launch(int build,bool trial) {
       var id=Guid.NewGuid().ToString("N");
-      using(var ready=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\Slimeville-"+id)) {
+      using(var ready=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\Slimeville-"+id))
+      using(var again=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\Slimeville-"+id+"-restart")) {
         Process child;
         try {
           Feed.Verify(Version(build),build);
@@ -140,7 +141,10 @@ namespace Slimeville.Update {
             Log("ready "+build);
             if(trial)Save(build,current,highest);
             child.WaitForExit();
-            // Once a player can be in-game, do not relaunch during their session.
+            // Only the healthy client can ask for another launch. A normal
+            // exit, crash or early close never implies consent to restart.
+            restart=child.ExitCode==0 && again.WaitOne(0);
+            if(restart)Log("restart "+build);
             return 0;
           }
           child.WaitForExit();
@@ -185,12 +189,17 @@ namespace Slimeville.Update {
         catch(IOException) {return Failure("Slimeville is running or finishing an update. Try again in a moment.");}
         using(lease) {
           Recover();
-          int candidate=Candidate();
-          if(candidate>0) {
-            if(Launch(candidate,true)==0) { TrimCache();return 0; }
-            Log("rollback "+candidate+" to "+current);
-          }
-          if(Launch(current,false)!=0)return Failure("Slimeville could not start. Check that Microsoft Edge WebView2 is installed.");
+          // Keep this same running launcher and its exclusive lease across
+          // requested restarts. Candidate verifies staged files again.
+          do {
+            restart=retrying=false;
+            int candidate=Candidate();
+            if(candidate>0) {
+              if(Launch(candidate,true)==0) { TrimCache();continue; }
+              Log("rollback "+candidate+" to "+current);
+            }
+            if(Launch(current,false)!=0)return Failure("Slimeville could not start. Check that Microsoft Edge WebView2 is installed.");
+          } while(restart);
           return 0;
         }
       } catch(Exception) {
