@@ -1,61 +1,135 @@
 # Slimeville for Windows
 
-[Download for Windows](https://slimeville.online/download/) · [Play in your browser](https://slimeville.online/)
+[Windows installer](https://updates.slimeville.online/windows/x64/2/Slimeville.msi) · [Portable EXE](https://updates.slimeville.online/windows/x64/2/Slimeville-Portable.exe) · [Play in your browser](https://slimeville.online/)
 
-This is the Windows app that opens Slimeville in Microsoft Edge WebView2.
-It provides the title bar, screenshots, optional second account tab,
-launcher and automatic updates. The game and sidebar load from the Slimeville
-website. You need an internet connection to play.
+The Windows app adds screenshots, a second account tab and automatic updates.
+It opens the live game and sidebar in Microsoft Edge WebView2. You need
+64-bit Windows and an internet connection.
 
-During setup you can choose Start menu and desktop shortcuts and whether to open
-Slimeville when installation finishes. If you skip both shortcuts, press Windows+R
-and enter `%LOCALAPPDATA%\Programs\Slimeville\Start.exe` to play. Automatic updates
-keep your shortcut choices.
+## Play
 
-For the portable version, save `Slimeville-Portable.exe` in a writable folder
-you control. Keep that filename. The app creates `Slimeville Data` beside it
-for local profiles, cached versions and a launcher backup. Move both together
-after closing Slimeville. Keep this folder private. You may need to sign in
-again on another computer. Screenshots stay wherever you chose to save them.
+- **Installer** is the easiest way to play. Pick your shortcuts during setup.
+  To launch without a shortcut, press Windows+R and enter
+  `%LOCALAPPDATA%\Programs\Slimeville\Start.exe`.
+- **Portable** runs from a writable folder. Keep the name `Slimeville-Portable.exe`.
+  To move it, close the app and move both the EXE and the private
+  `Slimeville Data` folder together. You may need to sign in again on a new PC.
 
-## Check a download
+Both downloads come from `updates.slimeville.online`. Windows may show
+**Unknown publisher** for build 2. Slimeville signs its update files and
+download receipts separately. You can also play in your browser.
 
-Before installing, get the expected build number, signing status and SHA-256
-fingerprint of the update public key from a trusted Slimeville announcement
-independent of the download. If you cannot confirm those values, stop here.
+## Read the code
 
-Save your MSI or portable EXE with `Slimeville-source.zip`, `receipt.json`
-and `receipt.sig`. For a portable download, substitute `Slimeville-Portable.exe`
-for `Slimeville.msi` below. Use a trusted copy of the verifier, including `Signing.ps1`. Open
-64-bit PowerShell 7.4 or newer in that source directory. For a release
-announced as unsigned on Windows, run the following commands.
+You can read the source here without downloading or running anything.
+
+| If you want to see how the app works | Start here |
+| --- | --- |
+| Game window and account tabs | [Slimeville.cs](host/Slimeville.cs) |
+| Which websites the app can open | [HostedPolicy.cs](host/HostedPolicy.cs) |
+| Where screenshots go | [Photos.cs](host/Photos.cs) |
+| Update signatures and startup recovery | [Feed.cs](update/Feed.cs) and [Bootstrap.cs](update/Bootstrap.cs) |
+
+The [build 2 snapshot](https://github.com/Churper/Slimeville-Client/tree/windows-v2)
+contains the original release files. This guide supersedes the instructions
+in that snapshot. The game, artwork and server code are separate.
+
+## Check your download (optional)
+
+<details>
+<summary>Check the installer or portable EXE with Windows PowerShell</summary>
+
+1. Open the folder where you saved the file. Click the address bar, type
+   `powershell` and press Enter.
+2. Copy the command for your file into that window and press Enter.
+3. Look for `Matches Slimeville build 2`. This means your file matches the
+   published hash. If you see a mismatch or an error, leave the file closed
+   and check the filename and build number.
+
+**Installer**
 
 ```powershell
-$folder = Read-Host 'Folder with the four downloaded files'
+$expected = 'D64949E5E13E242CFDB8FD8E754683D3512BB1952800FD38BA82D5C65F4543A7'
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath .\Slimeville.msi -ErrorAction Stop).Hash -eq $expected) {
+    'Matches Slimeville build 2'
+} else { 'File mismatch' }
+```
+
+**Portable**
+
+```powershell
+$expected = '8EBF0DDAA4B2655A75E1698F20D3F81C6D4B744323DFA6F521F4924975019633'
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath .\Slimeville-Portable.exe -ErrorAction Stop).Hash -eq $expected) {
+    'Matches Slimeville build 2'
+} else { 'File mismatch' }
+```
+
+</details>
+
+<details>
+<summary>Verify the signed receipt and source archive</summary>
+
+1. Save [receipt.json](https://updates.slimeville.online/windows/x64/2/receipt.json),
+   [receipt.sig](https://updates.slimeville.online/windows/x64/2/receipt.sig)
+   and [Slimeville-source.zip](https://updates.slimeville.online/windows/x64/2/Slimeville-source.zip)
+   beside the MSI or EXE. Use **Save link as** if the browser displays a file.
+   Keep the original filenames. GitHub packages the same source files differently.
+2. Get the [build 2 code from GitHub](https://github.com/Churper/Slimeville-Client/archive/refs/tags/windows-v2.zip).
+   Extract it separately. Open 64-bit PowerShell 7.4 or newer in the folder
+   containing `Verify-Download.ps1`. You can [read the script](Verify-Download.ps1) first.
+3. Paste this block. When prompted, paste the full path of the MSI or EXE.
+   You can right-click the file in Explorer and choose **Copy as path**.
+
+```powershell
+$file = (Read-Host 'Path to the MSI or EXE').Trim().Trim('"')
+$folder = Split-Path -LiteralPath $file
 $check = @{
-    Installer = Join-Path $folder 'Slimeville.msi'
+    Installer = $file
     SourceArchive = Join-Path $folder 'Slimeville-source.zip'
-    Build = [int](Read-Host 'Announced build number')
-    TrustedKeyHash = (Read-Host 'Announced public key fingerprint').Trim().ToUpperInvariant()
+    Build = 2
+    TrustedKeyHash = 'F77E2E41ABB7E45EA8DABD844AE3FD442F97137FCA85C4581D4A5A854A9EB8FD'
     UnsignedWindows = $true
 }
 & .\Verify-Download.ps1 @check
 ```
 
-If the announcement specifies a Windows publisher, replace `UnsignedWindows = $true`
-with `Organization = Read-Host 'Announced publisher'` in the command above.
+The script checks the signing key, receipt signature, build number, file
+hashes and Windows signing status without launching the download. Expect
+build `2` and `Unverified (no Windows signature)`. An error means verification
+failed. The public key fingerprint is already in the command.
 
-The verifier checks the receipt signature, build number, Windows signature
-status and the exact download and source archive hashes. It never launches
-the app or installer. Stop if any check fails. An unsigned download can trigger
-an unknown publisher warning in Windows.
+</details>
 
-## Build and compare the app
+## Build from source
 
-Use x64 Windows with PowerShell 7.4 or newer and the x64 .NET SDK 9.0.201.
-The build checks the SHA-256 hashes of its two NuGet packages. After verifying
-the files, extract the source ZIP into a fresh directory. Change to that
-directory in the same PowerShell session and run the following commands.
+<details>
+<summary>Compile a local copy from GitHub</summary>
+
+Use 64-bit Windows, PowerShell 7.4 or newer and the x64 .NET SDK 9.0.201.
+Extract the [build 2 source](https://github.com/Churper/Slimeville-Client/archive/refs/tags/windows-v2.zip).
+Open PowerShell in the folder containing `Build.ps1` and run this block.
+The script fetches two NuGet packages if needed and checks their hashes.
+
+```powershell
+$key = [Security.Cryptography.RSA]::Create(3072)
+$out = Join-Path $env:TEMP ([guid]::NewGuid().ToString('N'))
+try {
+    & .\Build.ps1 -Verify -Build 2 -UpdateKey $key -OutDir $out
+    Get-Item -LiteralPath (Join-Path $out 'files/Slimeville.exe')
+} finally { $key.Dispose() }
+```
+
+This compiles the app with a temporary key. The output is for local
+inspection. For a byte comparison with the official app, use the steps below.
+
+</details>
+
+<details>
+<summary>Compare a rebuild with the signed release</summary>
+
+First verify the signed receipt above. In the same PowerShell session
+and source folder, with the x64 .NET SDK 9.0.201 installed, run this block.
+It uses the verified release's public key.
 
 ```powershell
 $data = Get-Content -LiteralPath (Join-Path $folder 'receipt.json') -Raw | ConvertFrom-Json
@@ -69,28 +143,22 @@ try {
 } finally { $key.Dispose() }
 ```
 
-A successful comparison means your compiled Windows app matches the initial
-unsigned executable recorded in the signed receipt. This does not reproduce the
-entire MSI, launcher or hosted game. To compile the sources alone without
-a release, run this independent build with a temporary key.
+`RebuiltSeedCompared` should be `True`. This compares the compiled
+`Slimeville.exe` with the app hash recorded in the signed receipt.
+It doesn't reproduce the whole installer, launcher or hosted game.
 
-```powershell
-$key = [Security.Cryptography.RSA]::Create(3072)
-try {
-    & .\Build.ps1 -Verify -Build 1 -UpdateKey $key -OutDir (Join-Path $env:TEMP ([guid]::NewGuid().ToString('N')))
-} finally { $key.Dispose() }
-```
+</details>
 
-## How it works
+## Updates and privacy
 
-- `host/` contains the game window, permitted network destinations and screenshot handling.
-- `update/` contains the launcher, update checks, startup recovery and launcher maintenance.
-- The app checks for updates on startup and every two hours. A verified update takes effect on the next launch. If startup fails, the launcher can restore the prior client.
-- Both versions keep the two account profiles separate. The installed version uses your Windows account's local app data folder. Uninstalling can leave local profiles and cached files behind.
-- After a successful session closes, the installer can update the registered launcher. The portable version replaces its own EXE and keeps the previous copy in `Slimeville Data/previous-launcher.bak`.
+The app checks for updates at startup and every two hours. Verified updates
+take effect on the next launch. If startup fails, the launcher can restore the
+previous version. Each account tab has a separate profile. Uninstalling can
+leave local profiles and cached files behind.
 
 ## License
 
-The [MIT license](LICENSE) covers the Windows client code. The Slimeville
-name, icon, logos, artwork and game remain reserved. Replace the branding
-before redistributing a fork. Third-party licenses continue to apply.
+The [MIT license](LICENSE) covers the original Windows code, build scripts
+and documentation. The Slimeville name, logos, icon, artwork and game remain
+reserved. Replace the branding before redistributing a fork. Third-party
+licenses continue to apply.
