@@ -1,0 +1,66 @@
+using System;
+using System.Text.RegularExpressions;
+using Context=Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext;
+
+namespace Slimeville {
+  // The Windows client starts at https://slimeville.online/. Only the game’s
+  // update timestamp may vary. Login and account APIs stay in the game.
+  internal static class HostedPolicy {
+    internal const string Site = "https://slimeville.online";
+    internal const string Entry = Site + "/";
+    internal const string Backend = "https://qzanopebxsibszwtbbnc.supabase.co";
+    internal const string Relay = "wss://skilling.onrender.com/";
+    const string RelayHttp = "https://skilling.onrender.com";
+    static readonly Regex Update = new Regex(@"\A"+Regex.Escape(Entry)+@"\?_v=[0-9]{13}\z");
+    internal static bool IsGamePage(string url){
+      return url!=null && (url==Entry || Update.IsMatch(url));
+    }
+    static readonly Regex Files = new Regex(@"\.(?:css|m?js|json|woff2|webp|png|ico|jpg|jpeg|svg|gif|avif|glb|gltf|bin|wav|mp3|ogg|webm|wasm|mp4|m4a|zip)\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    static readonly Regex ESM = new Regex(@"^/(?:@supabase/supabase-js@2\.116\.0|@supabase/(?:auth|functions|storage|realtime|postgrest|supabase)-js@2\.116\.0/es20[0-9]{2}/(?:dist/tracingRegistry|[a-z]+-js)\.mjs|@supabase/phoenix@0\.4\.5/es20[0-9]{2}/phoenix\.mjs|node/[a-z0-9_-]+\.mjs|tslib@2\.8\.1/es20[0-9]{2}/tslib\.mjs|iceberg-js@(?:\^|%5E)?0\.8\.1(?:/es20[0-9]{2}/iceberg-js\.mjs)?|chess\.js@1\.0\.0-beta\.6(?:/es20[0-9]{2}/chess\.mjs)?)\z");
+    static readonly Regex Portrait = new Regex(@"^/storage/v1/object/portraits/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z");
+    static readonly Regex Rest = new Regex(@"^/rest/v1/(?:rpc/)?[a-zA-Z_][a-zA-Z_0-9]*\z");
+    internal static bool StaticGet(string url,Context kind) {
+      if(IsGamePage(url))return kind==Context.Document;
+      if(kind==Context.Document || kind==Context.Websocket || String.IsNullOrEmpty(url))return false;
+      if(url.StartsWith("blob:"+Entry,StringComparison.Ordinal)||url.StartsWith("data:",StringComparison.Ordinal))return true;
+      Uri u;
+      if(!CleanHttps(url,out u))return false;
+      string p=u.AbsolutePath;
+      switch(u.GetLeftPart(UriPartial.Authority)){
+        case Site:
+          if(Files.IsMatch(p)||p=="/slimeville.webmanifest")return true;
+          return kind==Context.Fetch && u.Query=="" &&
+            (p=="/terms.html" || p=="/privacy.html" ||
+            Regex.IsMatch(p,@"^/wiki/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.html\z"));
+        case "https://cdn.jsdelivr.net":
+          return (p=="/npm/three@0.164.1/build/three.module.js" ||
+            p.StartsWith("/npm/three@0.164.1/examples/jsm/",StringComparison.Ordinal) && p.EndsWith(".js",StringComparison.Ordinal))&&u.Query=="";
+        case "https://esm.sh": return ESM.IsMatch(p)&&(u.Query==""||Regex.IsMatch(u.Query,@"^\?target=es20[0-9]{2}\z"));
+        case "https://fonts.googleapis.com":return p=="/css2";
+        case "https://fonts.gstatic.com":return p.StartsWith("/s/",StringComparison.Ordinal)&&p.EndsWith(".woff2",StringComparison.Ordinal);
+        default:return false;
+      }
+    }
+    static bool CleanHttps(string url,out Uri u){
+      u=null;
+      if(String.IsNullOrEmpty(url)||url.IndexOf('\\')>=0||url.IndexOf('#')>=0||!Uri.TryCreate(url,UriKind.Absolute,out u))return false;
+      return u.Scheme=="https"&&u.IsDefaultPort&&u.UserInfo.Length==0&&url.StartsWith(u.GetLeftPart(UriPartial.Authority)+"/",StringComparison.Ordinal);
+    }
+    internal static bool Allows(string page,string url,string method,Context kind) {
+      if(method=="GET" && StaticGet(url,kind))return true;
+      if(!IsGamePage(page)||kind==Context.Document)return false;
+      if(kind==Context.Websocket)return method=="GET"&&url==Relay;
+      Uri u;
+      if(!CleanHttps(url,out u))return false;
+      var origin=u.GetLeftPart(UriPartial.Authority);
+      string path=u.AbsolutePath;
+      bool post=method=="POST"||method=="OPTIONS";
+      if(origin==RelayHttp)return post && (path=="/scapelikes/vote-status"||path=="/scapelikes/vote-claim");
+      if(origin!=Backend)return false;
+      if(path=="/auth/v1/token"||path=="/auth/v1/signup"||path=="/auth/v1/logout")return post;
+      if(path=="/auth/v1/user")return method=="GET"||method=="PUT"||method=="OPTIONS";
+      if(Rest.IsMatch(path))return post||method=="GET"||method=="HEAD"||method=="PATCH"||method=="DELETE";
+      return Portrait.IsMatch(path)&&(post||method=="DELETE");
+    }
+  }
+}
