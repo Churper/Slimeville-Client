@@ -1,6 +1,6 @@
 # Slimeville for Windows
 
-[Windows installer](https://updates.slimeville.online/windows/x64/2/Slimeville.msi) · [Portable EXE](https://updates.slimeville.online/windows/x64/2/Slimeville-Portable.exe) · [Play in your browser](https://slimeville.online/)
+[Download for Windows](https://slimeville.online/download/) · [Play in your browser](https://slimeville.online/)
 
 The Windows app adds screenshots, a second account tab and automatic updates.
 It opens the live game and sidebar in Microsoft Edge WebView2. You need
@@ -15,7 +15,7 @@ It opens the live game and sidebar in Microsoft Edge WebView2. You need
   To move it, close the app and move both the EXE and the private
   `Slimeville Data` folder together. You may need to sign in again on a new PC.
 
-Both downloads come from `updates.slimeville.online`. Windows may show
+The download page checks each file before saving it. Windows may show
 **Unknown publisher** for build 2. Slimeville signs its update files and
 download receipts separately. You can also play in your browser.
 
