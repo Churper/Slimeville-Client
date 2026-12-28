@@ -28,7 +28,7 @@ namespace Slimeville {
     readonly Action restart;
     readonly Action<Bitmap> drawChrome;
     int world,version;
-    bool stopped,death,collection;
+    bool stopped,death,collection,custom;
     DirectoryInfo folder;
     DateTime created;
 
@@ -86,11 +86,13 @@ namespace Slimeville {
       object value;
       return ((Json)reply["result"]).TryGetValue("value",out value)?value:null;
     }
-    object State { get { return new { enabled=folder!=null,death,collection,version }; } }
-    void Configure(DirectoryInfo directory,bool onDeath=false,bool onCollection=false) {
+    object State { get { return new { custom,death,collection,version }; } }
+    void Configure(DirectoryInfo directory) {
       folder=directory;
+      custom=directory!=null;
       created=directory==null?default(DateTime):directory.CreationTimeUtc;
-      death=onDeath;collection=onCollection;version++;
+      death=collection=false;
+      version++;
     }
     async Task Run() {
       var tree=(Json)(await Call("Page.getFrameTree",new {}))["frameTree"];
@@ -128,7 +130,6 @@ namespace Slimeville {
         try {
           if(action=="manual" || action=="open") {
             if((int)item["version"]!=version || !Visible)continue;
-            if(action=="open" && folder==null)action="choose";
           }
           if(action=="choose") {
             await Task.Yield(); // Native dialogs run outside WebView2 callbacks.
@@ -148,11 +149,14 @@ namespace Slimeville {
             })?.Dispose();
           } else if(action=="forget") {
             Configure(null);
-            message="Screenshot folder forgotten.";
-          } else if(action=="toggle" && folder!=null) {
+            message="Using Pictures / Slimeville.";
+          } else if(action=="toggle") {
             string kind=(string)item["kind"];
             bool enabled=(bool)item["checked"];
-            Configure(ApprovedFolder(),kind=="death"?enabled:death,kind=="collection"?enabled:collection);
+            ApprovedFolder();
+            if(kind=="death")death=enabled;
+            else if(kind=="collection")collection=enabled;
+            version++;
           } else if(action=="manual") {
             byte[] png=await CaptureWindow();
             message=png==null?"Screenshot unavailable.":await Write("manual",png);
@@ -160,7 +164,7 @@ namespace Slimeville {
             message=await Save((string)item["kind"],(string)item["png"]);
           }
         } catch(Exception) {
-          if(action!="choose" && folder!=null)Configure(null);
+          if(action!="choose")Configure(null);
           message=action=="choose"?"Choose a local folder without links.":
             action=="open" || action=="toggle"?"Screenshot folder unavailable. Please choose it again.":
             "Could not save screenshot. Please choose a writable local folder.";
@@ -193,6 +197,17 @@ namespace Slimeville {
       return dir;
     }
     DirectoryInfo ApprovedFolder() {
+      // Resolve Pictures on a trusted action, never at startup. Check the
+      // parent before creating the one fixed child directory.
+      if(folder==null){
+        var pictures=CheckLocal(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures,
+          Environment.SpecialFolderOption.DoNotVerify));
+        string path=Path.Combine(pictures.FullName,"Slimeville");
+        Directory.CreateDirectory(path);
+        folder=CheckLocal(path);
+        created=folder.CreationTimeUtc;
+        return folder;
+      }
       var dir=CheckLocal(folder.FullName);
       if(created!=dir.CreationTimeUtc)throw new IOException();
       return dir;
@@ -250,7 +265,12 @@ namespace Slimeville {
     }
     async Task<string> Write(string kind,byte[] bytes) {
       string file;
-      if(folder==null){
+      try {
+        var dir=ApprovedFolder();
+        string label=kind=="preview"?"manual":kind;
+        file=Path.Combine(dir.FullName,"Slimeville-"+label+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")+".png");
+      } catch(Exception) when(folder==null && (kind=="manual" || kind=="preview")) {
+        // Pictures may be unavailable or redirected. Keep Save As usable.
         await Task.Yield();
         if(!Visible)return "";
         file=ChooseFile();
@@ -258,10 +278,6 @@ namespace Slimeville {
         if(!Regex.IsMatch(file,@"^[A-Za-z]:\\[^:\x00]+\.png\z",RegexOptions.IgnoreCase))return "Choose a new PNG filename.";
         CheckLocal(Path.GetDirectoryName(file));
         if(File.Exists(file))return "File already exists. Choose a new filename.";
-      }else{
-        var dir=ApprovedFolder();
-        string label=kind=="preview"?"manual":kind;
-        file=Path.Combine(dir.FullName,"Slimeville-"+label+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")+".png");
       }
       if(!Active)return "";
       using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true))
@@ -299,16 +315,16 @@ namespace Slimeville {
   function sync(next,message){
     settings=next;
     data.q529OpenFolder='true';
-    if(settings.enabled)data.q529Captures='ready';else delete data.q529Captures;
-    data.q529Death=settings.enabled&&settings.death?'on':'off';
-    data.q529Collection=settings.enabled&&settings.collection?'on':'off';
+    data.q529Captures='ready';
+    data.q529Death=settings.death?'on':'off';
+    data.q529Collection=settings.collection?'on':'off';
     const label=$('folder-label');
-    if(label)label.textContent=settings.enabled?'This session':'Ask each time';
+    if(label)label.textContent=settings.custom?'This session':'Pictures / Slimeville';
     const clear=$('clear-folder');
-    if(clear){clear.disabled=!settings.enabled;clear.hidden=!settings.enabled}
+    if(clear){clear.disabled=!settings.custom;clear.hidden=!settings.custom}
     for(const k of ['death','collection']){
       const field=$('auto-'+k);
-      if(field){field.disabled=!settings.enabled;field.checked=settings.enabled&&settings[k]}
+      if(field){field.disabled=false;field.checked=settings[k]}
     }
     status(message);
     ready=!!(label&&clear&&$('folder')&&$('auto-death')&&$('auto-collection'));
@@ -362,7 +378,7 @@ namespace Slimeville {
     }
     if(key==='forget')inbox.length=0;
     if(key==='death'||key==='collection'){
-      if(!settings.enabled||control.type!=='checkbox')return;
+      if(control.type!=='checkbox')return;
       push({action:'toggle',kind:key,checked:!settings[key]});
     }else push({action:key});
   },true);
@@ -387,7 +403,7 @@ namespace Slimeville {
     }catch{status('Screenshot unavailable.')}
   },true);
   window.addEventListener('q529-capture',event=>{
-    if(!settings.enabled||location.href!==entry)return;
+    if(location.href!==entry)return;
     try{
       const {kind,blob}=event.detail||{};
       if(!['death','collection'].includes(kind)||!settings[kind])return;

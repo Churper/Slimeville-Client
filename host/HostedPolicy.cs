@@ -15,6 +15,17 @@ namespace Slimeville {
     internal static bool IsGamePage(string url){
       return url!=null && (url==Entry || Update.IsMatch(url));
     }
+    // The in-game Guide uses same-site documents, including nested map
+    // previews. They are never game entries or native control surfaces.
+    static readonly Regex Guide = new Regex(@"\A"+Regex.Escape(Entry)+
+      @"(?:guide(?:\.(?:es|id|ja|zh))?\.html|wiki/(?:(?:[a-zA-Z0-9_-]+/)?[a-zA-Z0-9_-]+\.html)?)"+
+      @"(?:\?embed=?)?(?:#[a-zA-Z0-9_-]+)?\z");
+    static readonly Regex GuideTool = new Regex(@"\A"+Regex.Escape(Entry)+
+      @"wiki/(?:map\.html\?(?:embed=1&)?marker=[a-zA-Z0-9._-]+(?:&scope=[a-zA-Z0-9%._-]+)?(?:&resource=[a-zA-Z0-9%._~'()+!-]+)?"+
+      @"|topics/skill-xp\.html\?skill=[a-zA-Z0-9_-]+)(?:&embed=?)?(?:#[a-zA-Z0-9_-]+)?\z");
+    internal static bool IsGuideFrame(string page,string url){
+      return IsGamePage(page) && url!=null && (Guide.IsMatch(url) || GuideTool.IsMatch(url));
+    }
     static readonly Regex Files = new Regex(@"\.(?:css|m?js|json|woff2|webp|png|ico|jpg|jpeg|svg|gif|avif|glb|gltf|bin|wav|mp3|ogg|webm|wasm|mp4|m4a|zip)\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     static readonly Regex ESM = new Regex(@"^/(?:@supabase/supabase-js@2\.116\.0|@supabase/(?:auth|functions|storage|realtime|postgrest|supabase)-js@2\.116\.0/es20[0-9]{2}/(?:dist/tracingRegistry|[a-z]+-js)\.mjs|@supabase/phoenix@0\.4\.5/es20[0-9]{2}/phoenix\.mjs|node/[a-z0-9_-]+\.mjs|tslib@2\.8\.1/es20[0-9]{2}/tslib\.mjs|iceberg-js@(?:\^|%5E)?0\.8\.1(?:/es20[0-9]{2}/iceberg-js\.mjs)?|chess\.js@1\.0\.0-beta\.6(?:/es20[0-9]{2}/chess\.mjs)?)\z");
     static readonly Regex Portrait = new Regex(@"^/storage/v1/object/portraits/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z");
@@ -47,6 +58,7 @@ namespace Slimeville {
       return u.Scheme=="https"&&u.IsDefaultPort&&u.UserInfo.Length==0&&url.StartsWith(u.GetLeftPart(UriPartial.Authority)+"/",StringComparison.Ordinal);
     }
     internal static bool Allows(string page,string url,string method,Context kind) {
+      if(kind==Context.Document && method=="GET" && IsGuideFrame(page,url))return true;
       if(method=="GET" && StaticGet(url,kind))return true;
       if(!IsGamePage(page)||kind==Context.Document)return false;
       if(kind==Context.Websocket)return method=="GET"&&url==Relay;

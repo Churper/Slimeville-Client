@@ -514,7 +514,9 @@ namespace Slimeville {
             if(!HostedPolicy.IsGamePage(e.Uri)){ e.Cancel=true;return; }
             currentNavigation=e.NavigationId;
           };
-          web.FrameNavigationStarting+=(s,e)=>e.Cancel=true;
+          web.FrameNavigationStarting+=(s,e)=>{
+            if(closing!=null || !HostedPolicy.IsGuideFrame(web.Source,e.Uri))e.Cancel=true;
+          };
           web.NewWindowRequested+=(s,e)=>e.Handled=true;
           web.LaunchingExternalUriScheme+=(s,e)=>e.Cancel=true;
           web.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
