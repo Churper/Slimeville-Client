@@ -1,6 +1,7 @@
 // The hosted game owns sign-in and account data. Native code manages the window
 // and separate WebView2 profiles, with no access to game credentials.
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
@@ -88,6 +89,9 @@ namespace Slimeville {
       MinimumSize = new Size(Px(800),Px(540));
       var work = Screen.FromPoint(Cursor.Position).WorkingArea;
       ClientSize = new Size(Math.Min(work.Width, Px(1288)), Math.Min(work.Height, Px(840)));
+      // The DPI lookup already created and centered the default-sized form.
+      // Center its final size so a restore brings the whole window back.
+      CenterToScreen();
       caption.BackColor = Slate;
       CaptionButton(0,"\uE921","Minimize",()=>WindowState = FormWindowState.Minimized);
       maximise = CaptionButton(1,"\uE922","Maximize",()=>{
@@ -176,8 +180,27 @@ namespace Slimeville {
           part.DrawToBitmap(frame,new Rectangle(part.Left-title.Left,part.Top-title.Top,part.Width,part.Height));
     }
 
+    // A borderless form loses the styles Explorer uses for taskbar minimize
+    // and restore. Keep the custom caption and let Windows manage the state.
+    protected override CreateParams CreateParams {
+      get {
+        const int WS_SYSMENU=0x00080000, WS_MINIMIZEBOX=0x00020000;
+        var cp=base.CreateParams;
+        cp.Style |= WS_SYSMENU | WS_MINIMIZEBOX;
+        return cp;
+      }
+    }
+
     protected override void WndProc(ref Message m) {
-      const int HitTest=0x84;
+      const int GetMinMaxInfo=0x24, HitTest=0x84;
+      if(m.Msg==GetMinMaxInfo) {
+        // Borderless maximize defaults to the entire display. Windows expects
+        // the usable rectangle relative to the window's current monitor.
+        var screen=Screen.FromHandle(m.HWnd);
+        var work=screen.WorkingArea;
+        work.Offset(-screen.Bounds.X,-screen.Bounds.Y);
+        MaximizedBounds=work;
+      }
       base.WndProc(ref m);
       if(m.Msg!=HitTest || fullscreen || WindowState!=FormWindowState.Normal) return;
       var pos = PointToClient(new Point(unchecked((int)m.LParam.ToInt64())));
@@ -517,7 +540,21 @@ namespace Slimeville {
           web.FrameNavigationStarting+=(s,e)=>{
             if(closing!=null || !HostedPolicy.IsGuideFrame(web.Source,e.Uri))e.Cancel=true;
           };
-          web.NewWindowRequested+=(s,e)=>e.Handled=true;
+          web.NewWindowRequested+=(s,e)=>{
+            e.Handled=true;
+            if(!e.IsUserInitiated || closing!=null || owner.active!=this ||
+               !HostedPolicy.IsGamePage(web.Source) || !HostedPolicy.IsBrowserLink(e.Uri))return;
+            string link=e.Uri;
+            owner.BeginInvoke(new Action(()=>{
+              if(IsDisposed || closing!=null || owner.active!=this)return;
+              try {
+                Process.Start(new ProcessStartInfo { FileName=link,UseShellExecute=true,Verb="open" })?.Dispose();
+              } catch(System.ComponentModel.Win32Exception) {
+                MessageBox.Show(owner,"Windows couldn't open the link. Check your default browser in Windows Settings.",
+                  "Slimeville",MessageBoxButtons.OK,MessageBoxIcon.Information);
+              }
+            }));
+          };
           web.LaunchingExternalUriScheme+=(s,e)=>e.Cancel=true;
           web.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
           web.BasicAuthenticationRequested+=(s,e)=>e.Cancel=true;

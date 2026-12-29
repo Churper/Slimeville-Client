@@ -128,7 +128,7 @@ namespace Slimeville {
         }
         int before=version;
         try {
-          if(action=="manual" || action=="open") {
+          if(action=="manual" || action=="auto" || action=="open") {
             if((int)item["version"]!=version || !Visible)continue;
           }
           if(action=="choose") {
@@ -157,11 +157,15 @@ namespace Slimeville {
             if(kind=="death")death=enabled;
             else if(kind=="collection")collection=enabled;
             version++;
-          } else if(action=="manual") {
-            byte[] png=await CaptureWindow();
-            message=png==null?"Screenshot unavailable.":await Write("manual",png);
-          } else if(action=="save" && (int)item["version"]==version) {
-            message=await Save((string)item["kind"],(string)item["png"]);
+          } else if(action=="manual" || action=="auto") {
+            string kind=action=="manual"?"manual":(string)item["kind"];
+            if(action=="auto" && (folder==null || !(kind=="death"?death:kind=="collection" && collection)))continue;
+            message=await SaveWindow(kind);
+          } else if(action=="preview" && (int)item["version"]==version) {
+            string png=(string)item["png"];
+            if(png.Length>(Limit+2)/3*4)continue;
+            byte[] bytes=Convert.FromBase64String(png);
+            if(Valid(bytes))message=await Write("preview",bytes);
           }
         } catch(Exception) {
           if(action!="choose")Configure(null);
@@ -212,7 +216,7 @@ namespace Slimeville {
       if(created!=dir.CreationTimeUtc)throw new IOException();
       return dir;
     }
-    // A normal camera click captures only this session's game surface. The
+    // Manual and automatic shots capture only this session's game surface. The
     // WinForms title and caption cover parts of the WebView's first row.
     // Never sample the desktop, the parent window or another browser.
     async Task<byte[]> CaptureWindow() {
@@ -248,18 +252,19 @@ namespace Slimeville {
         }
       } catch(Exception) { return null; } // A failed preview does not revoke folder consent.
     }
-    async Task<string> Save(string kind,string png) {
-      long now=clock.ElapsedMilliseconds;
-      bool auto=kind=="death"||kind=="collection";
-      if(kind!="preview" && (!auto || folder==null || !(kind=="death"?death:collection)))return "";
-      if(png.Length>(Limit+2)/3*4)return "";
-      byte[] bytes=Convert.FromBase64String(png);
-      if(!Valid(bytes))return "";
+    async Task<string> SaveWindow(string kind) {
+      bool auto=kind!="manual";
+      const string paused="Automatic screenshots paused for a minute.";
       if(auto) {
+        long now=clock.ElapsedMilliseconds;
         while(budget.Count>0 && now-budget.Peek().Item1>=60000)budget.Dequeue();
-        if(budget.Count>=12 || budget.Sum(p=>p.Item2)+bytes.Length>96*1024*1024)
-          return "Automatic screenshots paused for a minute.";
-        budget.Enqueue(Tuple.Create(now,bytes.Length));
+        if(budget.Count>=12)return paused;
+      }
+      byte[] bytes=await CaptureWindow();
+      if(bytes==null)return "Screenshot unavailable.";
+      if(auto) {
+        if(budget.Sum(p=>p.Item2)+bytes.Length>96*1024*1024)return paused;
+        budget.Enqueue(Tuple.Create(clock.ElapsedMilliseconds,bytes.Length));
       }
       return await Write(kind,bytes);
     }
@@ -406,7 +411,7 @@ namespace Slimeville {
     if(location.href!==entry)return;
     try{
       const {kind,blob}=event.detail||{};
-      if(!['death','collection'].includes(kind)||!settings[kind])return;
+      if(!['death','collection'].includes(kind)||!settings[kind]||!canCapture())return;
       encode(kind,blob);
     }catch{/* Ignore malformed events. */}
   });
@@ -429,19 +434,24 @@ namespace Slimeville {
         if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
            view.getUint32(8)!==13||view.getUint32(12)!==0x49484452||!width||!height||
            width>8192||height>8192||width*height>24000000)return;
-        // Decode in Chromium's sandbox and re-encode pixels only. Do not
-        // persist metadata or other bytes provided by an untrusted event.
+        // Hosted clients send a scene PNG for automatic events. Validate it in
+        // Chromium, then ask the host for its own active game window. Only an
+        // intentional Photo Mode preview sends re-encoded pixels to the host.
         const bitmap=await createImageBitmap(blob);
         let clean;
         try{
           if(bitmap.width!==width||bitmap.height!==height)return;
+          if(kind!=='preview'){
+            if(settings===granted&&canCapture())push({action:'auto',kind,version:granted.version});
+            return;
+          }
           const surface=new OffscreenCanvas(width,height);
           surface.getContext('2d').drawImage(bitmap,0,0);
           clean=await surface.convertToBlob({type:'image/png'});
         }finally{bitmap.close()}
         if(clean.size>limit)return;
         const png=new Uint8Array(await clean.arrayBuffer()).toBase64();
-        if(settings===granted&&location.href===entry)push({action:'save',kind,png,version:granted.version});
+        if(settings===granted&&location.href===entry)push({action:'preview',png,version:granted.version});
       }).catch(()=>{}).finally(()=>{queued--});
     }catch{/* Ignore malformed events. */}
   }
