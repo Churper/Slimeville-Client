@@ -18,6 +18,34 @@ using Microsoft.Web.WebView2.WinForms;
 #endif
 
 namespace Slimeville {
+  // Paths come only from the native profile. Never follow links or expose a
+  // partially written preference file to the next page or client launch.
+  internal static class ProfileFile {
+    static FileInfo Inspect(string path) {
+      var file=new FileInfo(path);
+      if((file.Directory.Attributes&FileAttributes.ReparsePoint)!=0 ||
+         (file.Exists && (file.Attributes&FileAttributes.ReparsePoint)!=0))throw new IOException();
+      return file;
+    }
+    internal static string Read(string path,int limit) {
+      var file=Inspect(path);
+      return file.Exists && file.Length<=limit ? File.ReadAllText(path) : null;
+    }
+    internal static void Write(string path,string value) {
+      var file=Inspect(path);
+      string temp=path+"."+Guid.NewGuid().ToString("N");
+      try{
+        using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+          byte[] bytes=System.Text.Encoding.UTF8.GetBytes(value);
+          stream.Write(bytes,0,bytes.Length);
+          stream.Flush(true);
+        }
+        if(file.Exists)File.Replace(temp,path,null);
+        else File.Move(temp,path);
+      }finally{if(File.Exists(temp))File.Delete(temp);}
+    }
+  }
+
   public sealed class Client : Form {
     const string Entry = HostedPolicy.Entry;
     const int BarHeight = 32;
@@ -468,11 +496,8 @@ namespace Slimeville {
       }
 
       bool ReadPreference(){
-        try{
-          var f=new FileInfo(preference);
-          return f.Exists && f.Length==2 && (f.Attributes&FileAttributes.ReparsePoint)==0 &&
-                 File.ReadAllText(preference)=="on";
-        }catch(Exception){return false;}
+        try{return ProfileFile.Read(preference,2)=="on";}
+        catch(Exception){return false;}
       }
       // Bindings in a newly navigated document wait for an in-flight receipt.
       Task<bool> AltChoice(bool? requested){
@@ -486,20 +511,7 @@ namespace Slimeville {
         try{
           replacement=await web.AddScriptToExecuteOnDocumentCreatedAsync(StartupScript(enabled));
           if(IsDisposed || closing!=null)return owner.altEnabled;
-          var dir=new DirectoryInfo(Path.GetDirectoryName(preference));
-          if((dir.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException();
-          var f=new FileInfo(preference);
-          if(f.Exists && (f.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException();
-          string temp=preference+"."+Guid.NewGuid().ToString("N");
-          try{
-            using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
-              byte[] bytes=System.Text.Encoding.ASCII.GetBytes(enabled?"on":"off");
-              stream.Write(bytes,0,bytes.Length);
-              stream.Flush(true);
-            }
-            if(f.Exists)File.Replace(temp,preference,null);
-            else File.Move(temp,preference);
-          }finally{if(File.Exists(temp))File.Delete(temp);}
+          ProfileFile.Write(preference,enabled?"on":"off");
           string prior=markerId;
           markerId=replacement;
           replacement=prior;
@@ -603,7 +615,7 @@ namespace Slimeville {
 #endif
           Func<bool?,Task<bool>> choice=null;
           if(isMain)choice=AltChoice;
-          Photos.Install(view,web,choice,restart,drawChrome:frame=>{
+          Photos.Install(view,web,view.CreationProperties.UserDataFolder,choice,restart,drawChrome:frame=>{
             if(IsDisposed || owner.active!=this || closing!=null)throw new InvalidOperationException();
             owner.DrawChrome(frame);
           });
