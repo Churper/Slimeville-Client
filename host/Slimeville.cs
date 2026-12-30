@@ -53,6 +53,10 @@ namespace Slimeville {
     [DllImport("user32.dll")]
     static extern uint GetDpiForWindow(IntPtr handle);
     [DllImport("user32.dll")]
+    static extern int GetWindowLong(IntPtr handle,int index);
+    [DllImport("user32.dll")]
+    static extern int SetWindowLong(IntPtr handle,int index,int value);
+    [DllImport("user32.dll")]
     static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     double scale = 1;
     readonly Session main;
@@ -162,7 +166,7 @@ namespace Slimeville {
         Place();
       }));
       Place();
-      Shown += (s,e)=>main.Start();
+      Shown += (s,e)=>{ SetResizable(true); main.Start(); };
       FormClosing += FinishGame;
     }
 
@@ -208,8 +212,7 @@ namespace Slimeville {
           part.DrawToBitmap(frame,new Rectangle(part.Left-title.Left,part.Top-title.Top,part.Width,part.Height));
     }
 
-    // A borderless form loses the styles Explorer uses for taskbar minimize
-    // and restore. Keep the custom caption and let Windows manage the state.
+    // Keep taskbar minimize and restore on the borderless form.
     protected override CreateParams CreateParams {
       get {
         const int WS_SYSMENU=0x00080000, WS_MINIMIZEBOX=0x00020000;
@@ -219,8 +222,22 @@ namespace Slimeville {
       }
     }
 
+    // Windows requires a sizing frame when the system menu is present.
+    // Apply it to the visible HWND only. Putting it in CreateParams makes
+    // WinForms add the invisible border to the size on every restore.
+    void SetResizable(bool enabled) {
+      const int Style=-16, ThickFrame=0x00040000;
+      int current=GetWindowLong(Handle,Style);
+      SetWindowLong(Handle,Style,enabled ? current | ThickFrame : current & ~ThickFrame);
+    }
+
     protected override void WndProc(ref Message m) {
-      const int GetMinMaxInfo=0x24, HitTest=0x84;
+      const int GetMinMaxInfo=0x24, NcCalcSize=0x83, HitTest=0x84;
+      // Keep the whole window available for our own caption and resize grips.
+      if(m.Msg==NcCalcSize) {
+        m.Result=IntPtr.Zero;
+        return;
+      }
       if(m.Msg==GetMinMaxInfo) {
         // Borderless maximize defaults to the entire display. Windows expects
         // the usable rectangle relative to the window's current monitor.
@@ -245,10 +262,12 @@ namespace Slimeville {
         previousBounds = WindowState==FormWindowState.Normal ? Bounds : RestoreBounds;
         var display = Screen.FromControl(this).Bounds;
         fullscreen=true;
+        SetResizable(false);
         WindowState=FormWindowState.Normal;
         Bounds=display;
       } else {
         fullscreen=false;
+        SetResizable(true);
         Bounds=previousBounds;
         WindowState=previousState;
       }
