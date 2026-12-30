@@ -232,12 +232,15 @@ namespace Slimeville {
     }
 
     protected override void WndProc(ref Message m) {
-      const int GetMinMaxInfo=0x24, NcCalcSize=0x83, HitTest=0x84;
+      const int GetMinMaxInfo=0x24, NcCalcSize=0x83, HitTest=0x84, NcPaint=0x85, NcActivate=0x86;
       // Keep the whole window available for our own caption and resize grips.
-      if(m.Msg==NcCalcSize) {
+      // The sizing frame has no space of its own, so Windows would paint its
+      // light border over the game whenever focus changes. -1 skips that paint.
+      if(m.Msg==NcCalcSize || m.Msg==NcPaint) {
         m.Result=IntPtr.Zero;
         return;
       }
+      if(m.Msg==NcActivate) m.LParam=new IntPtr(-1);
       if(m.Msg==GetMinMaxInfo) {
         // Borderless maximize defaults to the entire display. Windows expects
         // the usable rectangle relative to the window's current monitor.
